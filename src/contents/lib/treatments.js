@@ -159,17 +159,25 @@ function buildPayload(typeKey, value, dateObj, rapidName, basalName) {
         payload.durationInMilliseconds = durMs;
         payload.absorptionTime = absMin;
         payload.identifier = id;
-        payload.insulin = null;
+    } else if (t.isBasal) {
+        var doseStr = String(value).replace(/\.0$/, "");
+        payload.eventType = "Note";
+        payload.amount = value;
+        payload.isBasalInsulin = true;
+        payload.insulinType = t.insulin;
+        payload.notes = "Basal injection: " + t.insulin + " " + doseStr + " U";
+        payload.insulinOnsetMinutes = t.onsetMinutes;
+        payload.insulinDurationMinutes = t.durationMinutes;
+        payload.identifier = id;
     } else {
         payload.eventType = "Correction Bolus";
         payload.insulin = value;
-        payload.isBasalInsulin = !!t.isBasal;
+        payload.isBasalInsulin = false;
         payload.insulinType = t.insulin;
         payload.notes = t.notes;
         payload.insulinOnsetMinutes = t.onsetMinutes;
         payload.insulinDurationMinutes = t.durationMinutes;
         payload.identifier = id;
-        payload.carbs = null;
     }
 
     return payload;
@@ -219,18 +227,37 @@ function isRapidInsulin(t, rapidName) {
     return false;
 }
 
+// Extract positive insulin units from a treatment record.
+// Standard boluses carry `insulin`; JugglucoNG basal Note exports carry `amount`
+// with `type: "insulin"` / `isBasalInsulin: true` so Nightscout does not count
+// long-acting insulin toward active bolus IOB.
+function insulinUnitsFor(t) {
+    if (!t) return null;
+    if (t.insulin !== undefined && t.insulin !== null && t.insulin !== "") {
+        var u = parseFloat(t.insulin);
+        if (!isNaN(u) && isFinite(u) && u > 0) return u;
+    }
+    if ((t.type === "insulin" || t.isBasalInsulin === true)
+        && t.amount !== undefined && t.amount !== null && t.amount !== "") {
+        var a = parseFloat(t.amount);
+        if (!isNaN(a) && isFinite(a) && a > 0) return a;
+    }
+    return null;
+}
+
 // Decide on a display color for an existing treatment record. Order matters:
 // mixed carbs+insulin gets purple; carbs-only orange; rapid-acting insulin pink;
 // other insulin (e.g. Tresiba / basal) blue; fallback neutral gray.
 function colorFor(t, rapidName) {
+    var insulinUnits = insulinUnitsFor(t);
     if (t.carbs) {
-        if (t.insulin) return "#8e44ad";
+        if (insulinUnits !== null) return "#8e44ad";
         return "#f97316";
     }
     if (isRapidInsulin(t, rapidName)) {
         return "#ec4899";
     }
-    if (t.insulin) {
+    if (insulinUnits !== null || t.isBasalInsulin === true) {
         return "#3b82f6";
     }
     return "#95a5a6";
@@ -240,12 +267,10 @@ function colorFor(t, rapidName) {
 function labelFor(t) {
     var parts = [];
     if (t.carbs) parts.push(Math.round(t.carbs) + "g");
-    if (t.insulin) {
-        var num = parseFloat(t.insulin);
-        if (!isNaN(num)) {
-            var rounded = Math.round(num * 10) / 10;
-            parts.push(rounded.toFixed(1) + "u");
-        }
+    var insulinUnits = insulinUnitsFor(t);
+    if (insulinUnits !== null) {
+        var rounded = Math.round(insulinUnits * 10) / 10;
+        parts.push(rounded.toFixed(1) + "u");
     }
     if (parts.length === 0 && t.notes) parts.push(t.notes);
     return parts.join(" ");

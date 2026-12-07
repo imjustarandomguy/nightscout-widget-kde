@@ -28,7 +28,7 @@ TestCase {
         compare(payload.absorptionTime, 110);
         compare(payload.duration, 110 * 60000);
         compare(payload.durationInMilliseconds, 110 * 60000);
-        compare(payload.insulin, null);
+        verify(!("insulin" in payload), "carbs payload must omit insulin");
     }
 
     function test_buildPayload_carbs_carbCorrection() {
@@ -58,7 +58,7 @@ TestCase {
         compare(payload.created_at, "2024-01-01T12:00:00.000Z");
         compare(payload.utcOffset, 0);
         compare(payload.isValid, true);
-        compare(payload.carbs, null);
+        verify(!("carbs" in payload), "rapid insulin payload must omit carbs");
         compare(payload.insulin, 10);
         compare(payload.isBasalInsulin, false);
         compare(payload.insulinType, "Admelog");
@@ -70,7 +70,7 @@ TestCase {
     function test_buildPayload_tresiba() {
         var d = new Date("2024-01-01T12:00:00Z");
         var payload = Treatments.buildPayload("tresiba", 25, d);
-        compare(payload.eventType, "Correction Bolus");
+        compare(payload.eventType, "Note");
         compare(payload.enteredBy, "kde-widget");
         compare(payload.app, "kde-widget");
         compare(payload.type, "insulin");
@@ -82,11 +82,12 @@ TestCase {
         compare(payload.created_at, "2024-01-01T12:00:00.000Z");
         compare(payload.utcOffset, 0);
         compare(payload.isValid, true);
-        compare(payload.carbs, null);
-        compare(payload.insulin, 25);
+        verify(!("carbs" in payload), "basal payload must omit carbs");
+        verify(!("insulin" in payload), "basal payload must omit insulin so Nightscout skips bolus IOB");
+        compare(payload.amount, 25);
         compare(payload.isBasalInsulin, true);
         compare(payload.insulinType, "Tresiba");
-        compare(payload.notes, "Long-Acting");
+        compare(payload.notes, "Basal injection: Tresiba 25 U");
         compare(payload.insulinOnsetMinutes, 0);
         compare(payload.insulinDurationMinutes, 2520);
     }
@@ -133,8 +134,20 @@ TestCase {
     }
 
     function test_colorFor_jugglucoTresiba_isBlue() {
-        // Real JugglucoNG Tresiba treatment format
-        var t = {
+        // Current JugglucoNG basal Note format (amount without insulin)
+        var noteBasal = {
+            type: "insulin",
+            journalTitle: "Tresiba",
+            eventType: "Note",
+            amount: 25,
+            isBasalInsulin: true,
+            insulinType: "Tresiba",
+            notes: "Basal injection: Tresiba 25 U"
+        };
+        compare(Treatments.colorFor(noteBasal), "#3b82f6");
+
+        // Legacy JugglucoNG Tresiba format (Correction Bolus with insulin)
+        var legacyBasal = {
             type: "insulin",
             journalTitle: "Tresiba",
             eventType: "Correction Bolus",
@@ -144,7 +157,7 @@ TestCase {
             notes: "Long-Acting",
             carbs: null
         };
-        compare(Treatments.colorFor(t), "#3b82f6");
+        compare(Treatments.colorFor(legacyBasal), "#3b82f6");
     }
 
     function test_colorFor_legacyHumalogInjections_isPink() {
@@ -202,6 +215,23 @@ TestCase {
 
     function test_labelFor_insulinOnly() {
         compare(Treatments.labelFor({ insulin: 10 }), "10.0u");
+    }
+
+    function test_labelFor_jugglucoBasalNote() {
+        var noteBasal = {
+            type: "insulin",
+            eventType: "Note",
+            amount: 25,
+            isBasalInsulin: true,
+            insulinType: "Tresiba",
+            notes: "Basal injection: Tresiba 25 U"
+        };
+        compare(Treatments.labelFor(noteBasal), "25.0u");
+    }
+
+    function test_labelFor_plainNoteWithAmountIsNotInsulin() {
+        compare(Treatments.labelFor({ eventType: "Note", amount: 5, notes: "walk" }), "walk");
+        compare(Treatments.colorFor({ eventType: "Note", amount: 5, notes: "walk" }), "#95a5a6");
     }
 
     function test_labelFor_notesWhenNoCarbsNoInsulin() {
@@ -330,9 +360,12 @@ TestCase {
     function test_buildPayload_customBasalName() {
         var d = new Date(1700000000000);
         var p = Treatments.buildPayload("tresiba", 18.0, d, "Fiasp", "Toujeo");
+        compare(p.eventType, "Note");
         compare(p.journalTitle, "Toujeo");
         compare(p.insulinType, "Toujeo");
-        compare(p.insulin, 18.0);
+        verify(!("insulin" in p), "basal payload must omit insulin");
+        compare(p.amount, 18.0);
+        compare(p.notes, "Basal injection: Toujeo 18 U");
         compare(p.isBasalInsulin, true);
     }
 
