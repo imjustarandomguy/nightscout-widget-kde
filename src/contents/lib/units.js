@@ -46,6 +46,34 @@ function roundChartBound(value) {
     return Math.round(value);
 }
 
+// Dynamically expand chart bounds to clean whole-number steps when data
+// exceeds the configured range, avoiding fractional float ceilings like 15.9.
+function expandChartMax(currentMax, maxVal, unit) {
+    if (maxVal <= currentMax) return currentMax;
+    if (unit == Unit.MG_DL) return Math.ceil(maxVal / 10) * 10;
+    return Math.ceil(maxVal);
+}
+
+function expandChartMin(currentMin, minVal, unit) {
+    if (minVal >= currentMin) return currentMin;
+    if (unit == Unit.MG_DL) return Math.max(0, Math.floor(minVal / 10) * 10);
+    return Math.max(0, Math.floor(minVal));
+}
+
+// Format a Y-axis label produced by Charts.ChartAxisSource so IEEE-754
+// float artifacts (e.g. "15.899999618530273") never appear on the axis.
+function formatAxisLabel(label, unit) {
+    if (label === null || label === undefined || label === "") return "";
+    var num = Number(label);
+    if (isNaN(num) || !isFinite(num)) return String(label);
+    if (unit == Unit.MG_DL) {
+        return String(Math.round(num));
+    }
+    var rounded = Math.round(num * 10) / 10;
+    if (rounded === 0) return "0";
+    return rounded % 1 === 0 ? String(Math.round(rounded)) : rounded.toFixed(1);
+}
+
 // Convert a chart bound between units. Unlike convertValue we keep integers
 // in mg/dL because chart bounds there are typically whole numbers.
 function convertBound(value, fromUnit, toUnit) {

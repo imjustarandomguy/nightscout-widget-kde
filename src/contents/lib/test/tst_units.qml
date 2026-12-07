@@ -139,4 +139,31 @@ TestCase {
         verify(!Units.isInGreenRange(3.9, Units.Unit.MMOL_L, 4.0, 8.5));
         verify(!Units.isInGreenRange(8.6, Units.Unit.MMOL_L, 4.0, 8.5));
     }
+
+    function test_formatAxisLabel_mmol() {
+        compare(Units.formatAxisLabel("15.899999618530273", Units.Unit.MMOL_L), "15.9");
+        compare(Units.formatAxisLabel("12.719999313354492", Units.Unit.MMOL_L), "12.7");
+        compare(Units.formatAxisLabel("9.539999008178711", Units.Unit.MMOL_L), "9.5");
+        compare(Units.formatAxisLabel("6.359999656677246", Units.Unit.MMOL_L), "6.4");
+        compare(Units.formatAxisLabel("3.179999828338623", Units.Unit.MMOL_L), "3.2");
+        compare(Units.formatAxisLabel("16.0", Units.Unit.MMOL_L), "16");
+        compare(Units.formatAxisLabel("0", Units.Unit.MMOL_L), "0");
+        compare(Units.formatAxisLabel(-0.0001, Units.Unit.MMOL_L), "0");
+    }
+
+    function test_formatAxisLabel_mgdl() {
+        compare(Units.formatAxisLabel("280.000001", Units.Unit.MG_DL), "280");
+        compare(Units.formatAxisLabel("112.4", Units.Unit.MG_DL), "112");
+        compare(Units.formatAxisLabel("0", Units.Unit.MG_DL), "0");
+        compare(Units.formatAxisLabel("", Units.Unit.MG_DL), "");
+    }
+
+    function test_expandChartBounds() {
+        compare(Units.expandChartMax(15, 15.9, Units.Unit.MMOL_L), 16);
+        compare(Units.expandChartMax(15, 12.3, Units.Unit.MMOL_L), 15);
+        compare(Units.expandChartMax(250, 263, Units.Unit.MG_DL), 270);
+        compare(Units.expandChartMin(3, 2.4, Units.Unit.MMOL_L), 2);
+        compare(Units.expandChartMin(50, 42, Units.Unit.MG_DL), 40);
+        compare(Units.expandChartMin(0, -1, Units.Unit.MMOL_L), 0);
+    }
 }

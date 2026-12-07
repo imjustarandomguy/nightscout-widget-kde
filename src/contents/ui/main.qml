@@ -376,8 +376,8 @@ PlasmoidItem {
                         if (validVals.length > 0) {
                             let maxVal = Math.max.apply(null, validVals);
                             let minVal = Math.min.apply(null, validVals);
-                            if (maxVal > usedChartMax) usedChartMax = maxVal;
-                            if (minVal < usedChartMin) usedChartMin = minVal;
+                            usedChartMax = Units.expandChartMax(usedChartMax, maxVal, units);
+                            usedChartMin = Units.expandChartMin(usedChartMin, minVal, units);
                         }
                     }
                     if (usedChartMax <= usedChartMin) {

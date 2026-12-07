@@ -318,7 +318,7 @@ ColumnLayout {
             }
 
             delegate: Label {
-                text: ChartsControls.AxisLabels.label
+                text: Units.formatAxisLabel(ChartsControls.AxisLabels.label, units)
                 color: Kirigami.Theme.disabledTextColor
                 font.pointSize: 9
                 horizontalAlignment: Text.AlignRight
