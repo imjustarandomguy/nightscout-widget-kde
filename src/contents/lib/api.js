@@ -88,6 +88,14 @@ function pebbleUrl(base, token) {
     return base + "/pebble/" + query;
 }
 
+// Direct MongoDB-backed SGV query (bypasses Nightscout's /pebble in-memory
+// ddata cache/debounce). Requests the 2 newest SGVs so delta can be computed.
+function latestSgvUrl(base, token) {
+    var url = base + "/api/v1/entries/sgv.json?count=2";
+    if (token) url += "&token=" + encodeURIComponent(token);
+    return url;
+}
+
 function entriesUrl(base, token, sinceMs, count) {
     var url = base + "/api/v1/entries.json?find%5Bdate%5D%5B%24gte%5D=" + sinceMs
         + "&count=" + count;

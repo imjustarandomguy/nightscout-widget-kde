@@ -80,6 +80,8 @@ PlasmoidItem {
     property real pollProgress: 0
     property real pollStartTime: 0
     property bool isStale: false
+    property int _catchUpMisses: 0
+    property bool _forceChartReload: true
 
     // Coarse widget status, consumed by FullRepresentation for the
     // idle / error / offline overlays. Values: "idle" | "ok" | "error" | "offline"
@@ -95,6 +97,8 @@ PlasmoidItem {
     function configChanged() {
         if (!Utils.isConfigDefault(sanitizedNightscoutURL, nightscoutToken)) {
             Plasmoid.configurationRequired = false;
+            _forceChartReload = true;
+            _catchUpMisses = 0;
             deferTimer.restart();
         }
     }
@@ -231,31 +235,14 @@ PlasmoidItem {
     }
 
     function scheduleNextPoll(fromError) {
-        if (fromError) {
-            pollDelay = Const.RETRY_DELAY_MS;
-            pollStartTime = Date.now();
-            pollProgress = 0;
-            textTimer.interval = Const.RETRY_DELAY_MS;
-            textTimer.start();
-            return;
-        }
-        if (lastTimestamp > 0) {
-            let next = lastTimestamp + Const.POLL_PERIOD_MS + pollPadding * 1000;
-            let delay = Math.max(Const.MIN_POLL_DELAY_MS, next - Date.now());
-            pollDelay = delay;
-            pollStartTime = Date.now();
-            pollProgress = 0;
-            textTimer.interval = delay;
-            textTimer.start();
-        } else {
-            // First-run: no timestamp yet. Poll again shortly so the widget
-            // recovers from a transient error before the next sensor reading.
-            pollDelay = Const.RETRY_DELAY_MS;
-            pollStartTime = Date.now();
-            pollProgress = 0;
-            textTimer.interval = Const.RETRY_DELAY_MS;
-            textTimer.start();
-        }
+        let now = Date.now();
+        let plan = Const.computeNextPoll(lastTimestamp, now, pollPadding, _catchUpMisses, fromError);
+        _catchUpMisses = plan.missCount;
+        pollDelay = plan.delay;
+        pollStartTime = now;
+        pollProgress = 0;
+        textTimer.interval = plan.delay;
+        textTimer.start();
     }
 
     Timer {
@@ -415,51 +402,79 @@ PlasmoidItem {
 
         updateChartBounds();
 
-        // Get current glucose and trend.
-        Api.request(Api.pebbleUrl(sanitizedNightscoutURL, nightscoutToken), function (response) {
+        // Query /api/v1/entries/sgv.json directly so new readings are visible
+        // immediately without waiting on Nightscout's /pebble ddata cache.
+        Api.request(Api.latestSgvUrl(sanitizedNightscoutURL, nightscoutToken), function (response) {
             try {
-                if (response.status == 200 && response.content) {
-                    let j = response.content;
-                    let bgs = j.bgs ? j.bgs[0] : null;
-
-                    if (!bgs) { scheduleNextPoll(true); return; }
-                    let sgv = parseFloat(bgs.sgv);
-                    let apiUnit = Units.parseUnit(j.units);
-                    // If the API reported mg/dL but the raw reading string includes a decimal
-                    // point (e.g. "8.0"), it is actually mmol/L. Only use this check rather than
-                    // overriding genuine severe hypoglycemia (e.g. 25 mg/dL).
-                    if (apiUnit === Units.Unit.MG_DL && String(bgs.sgv).indexOf('.') !== -1) {
-                        apiUnit = Units.Unit.MMOL_L;
+                if (response.status == 200 && Array.isArray(response.content)) {
+                    let valid = response.content.filter(function (entry) {
+                        return entry && entry.sgv !== undefined && entry.sgv !== null && !isNaN(parseFloat(entry.sgv));
+                    });
+                    if (valid.length === 0) {
+                        scheduleNextPoll(true);
+                        return;
                     }
-                    glucoseValue = Units.convertValue(sgv, apiUnit, units);
+                    // Ensure newest-first ordering even if a proxy/server returns ascending.
+                    valid.sort(function (a, b) {
+                        let ta = Number(a.date) || Date.parse(a.dateString) || 0;
+                        let tb = Number(b.date) || Date.parse(b.dateString) || 0;
+                        return tb - ta;
+                    });
+
+                    let latest = valid[0];
+                    let latestTs = Number(latest.date) || Date.parse(latest.dateString) || 0;
+                    let isNewReading = (latestTs > 0 && latestTs !== lastTimestamp);
+
+                    let latestMgdl = parseFloat(latest.sgv);
+                    glucoseValue = Units.getUnitAwareValue(latestMgdl, units);
                     glucose = units === Units.Unit.MMOL_L ? glucoseValue.toFixed(1) : String(glucoseValue);
                     glucoseColor = Units.getGlucoseColor(glucoseValue, units, root.urgentLow, root.targetLow, root.targetHigh, root.urgentHigh);
-                    lastTimestamp = bgs.datetime;
+                    lastTimestamp = latestTs;
 
-                    if (bgs.bgdelta !== undefined && bgs.bgdelta !== null) {
-                        let rawDelta = parseFloat(bgs.bgdelta);
+                    if (valid.length >= 2) {
+                        let prevVal = Units.getUnitAwareValue(parseFloat(valid[1].sgv), units);
+                        if (typeof glucoseValue === "number" && !isNaN(glucoseValue) && typeof prevVal === "number" && !isNaN(prevVal)) {
+                            if (units === Units.Unit.MMOL_L) {
+                                let diff = Math.round((glucoseValue - prevVal) * 10) / 10;
+                                glucoseDelta = (diff > 0 ? "+" : "") + diff.toFixed(1);
+                            } else {
+                                let diffRound = Math.round(glucoseValue - prevVal);
+                                glucoseDelta = (diffRound > 0 ? "+" : "") + diffRound;
+                            }
+                        }
+                    } else if (latest.delta !== undefined && latest.delta !== null) {
+                        let rawDelta = parseFloat(latest.delta);
                         if (!isNaN(rawDelta)) {
                             if (units === Units.Unit.MMOL_L) {
-                                let dMmol = (apiUnit === Units.Unit.MMOL_L ? rawDelta : rawDelta * Units.MMOL_PER_MGDL).toFixed(1);
+                                let dMmol = (rawDelta * Units.MMOL_PER_MGDL).toFixed(1);
                                 glucoseDelta = (parseFloat(dMmol) > 0 ? "+" : "") + dMmol;
                             } else {
-                                let dMg = Math.round(apiUnit === Units.Unit.MMOL_L ? rawDelta / Units.MMOL_PER_MGDL : rawDelta);
+                                let dMg = Math.round(rawDelta);
                                 glucoseDelta = (dMg > 0 ? "+" : "") + dMg;
                             }
                         }
                     }
+
                     // Determine staleness immediately from the fetched reading
-                    // rather than waiting for the 1s timeAgoTimer. Otherwise a
-                    // stale reading would briefly show its green/yellow/red
-                    // color before the timer flipped isStale to true, and the
-                    // next second's timer recompute would still hold the same
-                    // value, so this recompute is consistent.
-                    isStale = Date.now() - lastTimestamp > Const.staleAfterMs(pollPadding);
+                    // rather than waiting for the 1s timeAgoTimer.
+                    isStale = lastTimestamp > 0 && (Date.now() - lastTimestamp > Const.staleAfterMs(pollPadding));
                     timeAgo = Format.timeAgo(lastTimestamp);
                     status = "ok";
 
-                    trend = Charsets.getTrendArrow(charset, bgs.trend);
+                    let dir = (latest.direction !== undefined && latest.direction !== null) ? latest.direction : latest.trend;
+                    trend = Charsets.getTrendArrow(charset, dir);
+
+                    if (isNewReading) {
+                        _catchUpMisses = 0;
+                    }
                     scheduleNextPoll(false);
+
+                    // Skip re-fetching the full chart + treatments during short
+                    // catch-up retries until a new reading arrives (or config changed).
+                    if (isNewReading || _forceChartReload || chartTimestamps.length === 0) {
+                        _forceChartReload = false;
+                        fetchChartAndTreatments();
+                    }
                 } else if (response.status === 0) {
                     // Network failure or timeout: keep last value, surface an
                     // "offline" status so the UI can show a useful message
@@ -478,12 +493,9 @@ PlasmoidItem {
                     scheduleNextPoll(true);
                 }
             } catch (e) {
-                console.warn("nightscout: pebble parse error:", e.message);
+                console.warn("nightscout: entries parse error:", e.message);
                 scheduleNextPoll(true);
             }
         });
-
-        // Chart + treatments fetch (shared with reloadChart).
-        fetchChartAndTreatments();
     }
 }

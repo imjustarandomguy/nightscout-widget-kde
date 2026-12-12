@@ -11,6 +11,11 @@ TestCase {
         compare(Api.pebbleUrl("https://ns.example.com", "secret123"), "https://ns.example.com/pebble/?token=secret123");
     }
 
+    function test_latestSgvUrl() {
+        compare(Api.latestSgvUrl("https://ns.example.com", ""), "https://ns.example.com/api/v1/entries/sgv.json?count=2");
+        compare(Api.latestSgvUrl("https://ns.example.com", "secret123"), "https://ns.example.com/api/v1/entries/sgv.json?count=2&token=secret123");
+    }
+
     function test_entriesUrl() {
         var urlNoToken = Api.entriesUrl("https://ns.example.com", "", 1000, 50);
         compare(urlNoToken, "https://ns.example.com/api/v1/entries.json?find%5Bdate%5D%5B%24gte%5D=1000&count=50");
